@@ -1,0 +1,19 @@
+{
+  "server": {
+    "port": 3000,
+    "host": "localhost"
+  },
+  "sse": {
+    "heartbeatInterval": 30000,
+    "maxConnections": 100
+  },
+  "mcp": {
+    "name": "mcp-sse-server",
+    "version": "1.0.0",
+    "description": "MCP服务器使用HTTP SSE连接"
+  },
+  "logging": {
+    "level": "info",
+    "format": "combined"
+  }
+} 
