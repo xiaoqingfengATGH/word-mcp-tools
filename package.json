@@ -9,19 +9,26 @@
     "dev": "node --watch src/server.js",
     "test": "node test/test.js"
   },
-  "keywords": ["mcp", "sse", "server-sent-events", "ai"],
+  "keywords": [
+    "mcp",
+    "sse",
+    "server-sent-events",
+    "ai"
+  ],
   "author": "",
   "license": "MIT",
   "dependencies": {
     "@modelcontextprotocol/sdk": "^1.0.4",
-    "express": "^4.19.2",
     "cors": "^2.8.5",
-    "uuid": "^10.0.0",
-    "node-fetch": "^3.3.2"
+    "docx": "^9.5.0",
+    "express": "^4.19.2",
+    "mammoth": "^1.9.0",
+    "node-fetch": "^3.3.2",
+    "uuid": "^10.0.0"
   },
   "devDependencies": {
-    "nodemon": "^3.0.2",
+    "eventsource": "^2.0.2",
     "node-fetch": "^3.3.2",
-    "eventsource": "^2.0.2"
+    "nodemon": "^3.0.2"
   }
-} 
+}
