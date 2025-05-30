@@ -24,15 +24,35 @@ import {
   PageOrientation,
   PageNumber,
   Footer,
-  Header
+  Header,
+  UnderlineType
 } from 'docx';
 import mammoth from 'mammoth';
 import { Server } from '@modelcontextprotocol/sdk/server/index.js';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
 import { CallToolRequestSchema, ListToolsRequestSchema } from '@modelcontextprotocol/sdk/types.js';
+import { createServer } from 'http';
+import { fileURLToPath } from 'url';
+import { dirname, join } from 'path';
+import crypto from 'crypto';
 
 const app = express();
-const port = process.env.PORT || 3000;
+const PORT = process.env.PORT || 3500;
+
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = dirname(__filename);
+
+// 生成API Key
+function generateApiKey() {
+  return 'mcp_' + crypto.randomBytes(32).toString('hex');
+}
+
+// 存储API Key
+let currentApiKey = generateApiKey();
+let apiKeyExpiry = Date.now() + (24 * 60 * 60 * 1000); // 24小时后过期
+
+console.log('🔑 API Key 已生成:', currentApiKey);
+console.log('⏰ 过期时间:', new Date(apiKeyExpiry).toLocaleString());
 
 // 启用CORS
 app.use(cors({
@@ -43,7 +63,20 @@ app.use(cors({
 app.use(express.json());
 
 // 静态文件服务
-app.use(express.static('public'));
+app.use(express.static(join(__dirname, '..', 'public')));
+
+// 路由配置
+app.get('/', (req, res) => {
+  res.sendFile(join(__dirname, '..', 'public', 'chat.html'));
+});
+
+app.get('/start', (req, res) => {
+  res.sendFile(join(__dirname, '..', 'public', 'start.html'));
+});
+
+app.get('/mcp', (req, res) => {
+  res.sendFile(join(__dirname, '..', 'public', 'index.html'));
+});
 
 // 存储SSE连接
 const connections = new Map();
@@ -81,41 +114,152 @@ server.setRequestHandler(ListToolsRequestSchema, async () => {
   return {
     tools: [
       {
-        name: "echo",
-        description: "回显输入的文本",
+        name: "create_docx",
+        description: "创建新的Word文档",
         inputSchema: {
           type: "object",
           properties: {
-            text: {
+            fileName: {
               type: "string",
-              description: "要回显的文本",
+              description: "文件名（不包含扩展名）",
             },
+            title: {
+              type: "string",
+              description: "文档标题",
+            },
+            content: {
+              type: "string",
+              description: "文档内容（支持换行符\\n）",
+            }
           },
-          required: ["text"],
+          required: ["fileName", "title", "content"],
         },
       },
       {
-        name: "get_current_time",
-        description: "获取当前时间",
-        inputSchema: {
-          type: "object",
-          properties: {},
-        },
-      },
-      {
-        name: "calculate",
-        description: "执行简单的数学计算",
+        name: "read_docx",
+        description: "读取Word文档内容",
         inputSchema: {
           type: "object",
           properties: {
-            expression: {
+            filePath: {
               type: "string",
-              description: "数学表达式，如: 2+3*4",
+              description: "Word文档文件路径（相对于documents目录）",
             },
+            format: {
+              type: "string",
+              description: "输出格式",
+              enum: ["text", "html", "markdown"],
+              default: "text"
+            }
           },
-          required: ["expression"],
+          required: ["filePath"],
         },
       },
+      {
+        name: "replace_text_in_docx",
+        description: "替换Word文档中的文本",
+        inputSchema: {
+          type: "object",
+          properties: {
+            filePath: {
+              type: "string",
+              description: "Word文档文件路径",
+            },
+            searchText: {
+              type: "string",
+              description: "要搜索替换的文本",
+            },
+            replaceText: {
+              type: "string",
+              description: "替换后的文本",
+            },
+            outputFileName: {
+              type: "string",
+              description: "输出文件名（不包含扩展名）",
+            }
+          },
+          required: ["filePath", "searchText", "replaceText", "outputFileName"],
+        },
+      },
+      {
+        name: "create_formatted_docx",
+        description: "创建带格式的Word文档",
+        inputSchema: {
+          type: "object",
+          properties: {
+            fileName: {
+              type: "string",
+              description: "文件名（不包含扩展名）",
+            },
+            title: {
+              type: "string",
+              description: "文档标题",
+            },
+            content: {
+              type: "array",
+              description: "格式化内容数组",
+              items: {
+                type: "object",
+                properties: {
+                  text: { type: "string", description: "文本内容" },
+                  fontFamily: { type: "string", description: "字体" },
+                  fontSize: { type: "number", description: "字号" },
+                  bold: { type: "boolean", description: "是否粗体" },
+                  italic: { type: "boolean", description: "是否斜体" },
+                  underline: { type: "boolean", description: "是否下划线" },
+                  color: { type: "string", description: "文字颜色" },
+                  alignment: { type: "string", description: "对齐方式" },
+                  heading: { type: "number", description: "标题级别" },
+                },
+                required: ["text"],
+              },
+            }
+          },
+          required: ["fileName", "title", "content"],
+        },
+      },
+      {
+        name: "create_table_in_docx",
+        description: "创建包含表格的Word文档",
+        inputSchema: {
+          type: "object",
+          properties: {
+            fileName: {
+              type: "string",
+              description: "文件名（不包含扩展名）",
+            },
+            title: {
+              type: "string",
+              description: "文档标题",
+            },
+            tableData: {
+              type: "object",
+              description: "表格数据",
+              properties: {
+                headers: {
+                  type: "array",
+                  items: { type: "string" },
+                  description: "表格标题行",
+                },
+                rows: {
+                  type: "array",
+                  items: {
+                    type: "array",
+                    items: { type: "string" },
+                  },
+                  description: "表格数据行",
+                },
+                style: {
+                  type: "object",
+                  description: "表格样式设置",
+                },
+              },
+              required: ["headers", "rows"],
+            }
+          },
+          required: ["fileName", "title", "tableData"],
+        },
+      }
     ],
   };
 });
@@ -123,36 +267,19 @@ server.setRequestHandler(ListToolsRequestSchema, async () => {
 // 处理工具调用
 server.setRequestHandler(CallToolRequestSchema, async (request) => {
   switch (request.params.name) {
-    case "echo":
-      return {
-        content: [
-          {
-            type: "text",
-            text: `回显: ${request.params.arguments.text}`,
-          },
-        ],
-      };
-
-    case "get_current_time":
-      return {
-        content: [
-          {
-            type: "text",
-            text: `当前时间: ${new Date().toLocaleString('zh-CN')}`,
-          },
-        ],
-      };
-
-    case "calculate":
+    case "create_docx":
       try {
-        // 简单的数学表达式计算（仅支持基本运算符）
-        const expression = request.params.arguments.expression;
-        const result = eval(expression.replace(/[^0-9+\-*/().\s]/g, ''));
+        const { createDocument } = await import('./docxHandler.js');
+        const result = await createDocument(
+          request.params.arguments.fileName,
+          request.params.arguments.title,
+          request.params.arguments.content
+        );
         return {
           content: [
             {
               type: "text",
-              text: `计算结果: ${expression} = ${result}`,
+              text: result,
             },
           ],
         };
@@ -161,7 +288,115 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
           content: [
             {
               type: "text",
-              text: `计算错误: ${error.message}`,
+              text: `创建文档失败: ${error.message}`,
+            },
+          ],
+        };
+      }
+
+    case "read_docx":
+      try {
+        const { readDocument } = await import('./docxHandler.js');
+        const result = await readDocument(
+          request.params.arguments.filePath,
+          request.params.arguments.format || 'text'
+        );
+        return {
+          content: [
+            {
+              type: "text",
+              text: result,
+            },
+          ],
+        };
+      } catch (error) {
+        return {
+          content: [
+            {
+              type: "text",
+              text: `读取文档失败: ${error.message}`,
+            },
+          ],
+        };
+      }
+
+    case "replace_text_in_docx":
+      try {
+        const { replaceTextInDocument } = await import('./docxHandler.js');
+        const result = await replaceTextInDocument(
+          request.params.arguments.filePath,
+          request.params.arguments.searchText,
+          request.params.arguments.replaceText,
+          request.params.arguments.outputFileName
+        );
+        return {
+          content: [
+            {
+              type: "text",
+              text: result,
+            },
+          ],
+        };
+      } catch (error) {
+        return {
+          content: [
+            {
+              type: "text",
+              text: `替换文本失败: ${error.message}`,
+            },
+          ],
+        };
+      }
+
+    case "create_formatted_docx":
+      try {
+        const { createFormattedDocument } = await import('./docxHandler.js');
+        const result = await createFormattedDocument(
+          request.params.arguments.fileName,
+          request.params.arguments.title,
+          request.params.arguments.content
+        );
+        return {
+          content: [
+            {
+              type: "text",
+              text: result,
+            },
+          ],
+        };
+      } catch (error) {
+        return {
+          content: [
+            {
+              type: "text",
+              text: `创建格式化文档失败: ${error.message}`,
+            },
+          ],
+        };
+      }
+
+    case "create_table_in_docx":
+      try {
+        const { createTableDocument } = await import('./docxHandler.js');
+        const result = await createTableDocument(
+          request.params.arguments.fileName,
+          request.params.arguments.title,
+          request.params.arguments.tableData
+        );
+        return {
+          content: [
+            {
+              type: "text",
+              text: result,
+            },
+          ],
+        };
+      } catch (error) {
+        return {
+          content: [
+            {
+              type: "text",
+              text: `创建表格文档失败: ${error.message}`,
             },
           ],
         };
@@ -223,59 +458,25 @@ app.post('/mcp', async (req, res) => {
         result: {
           tools: [
             {
-              name: "echo",
-              description: "回显输入的文本",
+              name: "create_docx",
+              description: "创建新的Word文档",
               inputSchema: {
                 type: "object",
                 properties: {
-                  text: {
+                  fileName: {
                     type: "string",
-                    description: "要回显的文本",
+                    description: "文件名（不包含扩展名）",
                   },
-                },
-                required: ["text"],
-              },
-            },
-            {
-              name: "get_current_time",
-              description: "获取当前时间",
-              inputSchema: {
-                type: "object",
-                properties: {},
-              },
-            },
-            {
-              name: "calculate",
-              description: "执行简单的数学计算",
-              inputSchema: {
-                type: "object",
-                properties: {
-                  expression: {
+                  title: {
                     type: "string",
-                    description: "数学表达式，如: 2+3*4",
+                    description: "文档标题",
                   },
-                },
-                required: ["expression"],
-              },
-            },
-            {
-              name: "get_weather",
-              description: "获取指定城市的天气信息",
-              inputSchema: {
-                type: "object",
-                properties: {
-                  city: {
+                  content: {
                     type: "string",
-                    description: "城市名称，如: 北京, Shanghai, New York",
-                  },
-                  units: {
-                    type: "string",
-                    description: "温度单位: metric(摄氏度), imperial(华氏度), kelvin(开尔文)",
-                    enum: ["metric", "imperial", "kelvin"],
-                    default: "metric"
+                    description: "文档内容（支持换行符\\n）",
                   }
                 },
-                required: ["city"],
+                required: ["fileName", "title", "content"],
               },
             },
             {
@@ -299,28 +500,6 @@ app.post('/mcp', async (req, res) => {
               },
             },
             {
-              name: "create_docx",
-              description: "创建新的Word文档",
-              inputSchema: {
-                type: "object",
-                properties: {
-                  fileName: {
-                    type: "string",
-                    description: "文件名（不包含扩展名）",
-                  },
-                  title: {
-                    type: "string",
-                    description: "文档标题",
-                  },
-                  content: {
-                    type: "string",
-                    description: "文档内容（支持换行符\\n）",
-                  }
-                },
-                required: ["fileName", "title", "content"],
-              },
-            },
-            {
               name: "replace_text_in_docx",
               description: "替换Word文档中的文本",
               inputSchema: {
@@ -328,27 +507,27 @@ app.post('/mcp', async (req, res) => {
                 properties: {
                   filePath: {
                     type: "string",
-                    description: "Word文档文件路径（相对于documents目录）",
+                    description: "Word文档文件路径",
                   },
                   searchText: {
                     type: "string",
-                    description: "要查找的文本",
+                    description: "要搜索替换的文本",
                   },
                   replaceText: {
                     type: "string",
-                    description: "替换为的文本",
+                    description: "替换后的文本",
                   },
                   outputFileName: {
                     type: "string",
-                    description: "输出文件名（可选，默认覆盖原文件）",
+                    description: "输出文件名（不包含扩展名）",
                   }
                 },
-                required: ["filePath", "searchText", "replaceText"],
+                required: ["filePath", "searchText", "replaceText", "outputFileName"],
               },
             },
             {
               name: "create_formatted_docx",
-              description: "创建带有丰富格式的Word文档",
+              description: "创建带格式的Word文档",
               inputSchema: {
                 type: "object",
                 properties: {
@@ -367,69 +546,25 @@ app.post('/mcp', async (req, res) => {
                       type: "object",
                       properties: {
                         text: { type: "string", description: "文本内容" },
-                        fontFamily: { type: "string", description: "字体名称", default: "宋体" },
-                        fontSize: { type: "number", description: "字号", default: 12 },
-                        bold: { type: "boolean", description: "是否加粗", default: false },
-                        italic: { type: "boolean", description: "是否斜体", default: false },
-                        underline: { type: "boolean", description: "是否下划线", default: false },
-                        color: { type: "string", description: "字体颜色（十六进制）", default: "000000" },
-                        alignment: { 
-                          type: "string", 
-                          description: "段落对齐", 
-                          enum: ["left", "center", "right", "justify"],
-                          default: "left" 
-                        },
-                        heading: { 
-                          type: "number", 
-                          description: "标题级别（1-6，0表示普通段落）",
-                          minimum: 0,
-                          maximum: 6,
-                          default: 0
-                        }
+                        fontFamily: { type: "string", description: "字体" },
+                        fontSize: { type: "number", description: "字号" },
+                        bold: { type: "boolean", description: "是否粗体" },
+                        italic: { type: "boolean", description: "是否斜体" },
+                        underline: { type: "boolean", description: "是否下划线" },
+                        color: { type: "string", description: "文字颜色" },
+                        alignment: { type: "string", description: "对齐方式" },
+                        heading: { type: "number", description: "标题级别" },
                       },
-                      required: ["text"]
-                    }
+                      required: ["text"],
+                    },
                   }
                 },
                 required: ["fileName", "title", "content"],
-              },
-            },
-            {
-              name: "set_text_format",
-              description: "设置文档中指定文本的格式",
-              inputSchema: {
-                type: "object",
-                properties: {
-                  filePath: {
-                    type: "string",
-                    description: "Word文档文件路径（相对于documents目录）",
-                  },
-                  targetText: {
-                    type: "string",
-                    description: "要格式化的目标文本",
-                  },
-                  format: {
-                    type: "object",
-                    properties: {
-                      fontFamily: { type: "string", description: "字体名称" },
-                      fontSize: { type: "number", description: "字号" },
-                      bold: { type: "boolean", description: "是否加粗" },
-                      italic: { type: "boolean", description: "是否斜体" },
-                      underline: { type: "boolean", description: "是否下划线" },
-                      color: { type: "string", description: "字体颜色（十六进制）" }
-                    }
-                  },
-                  outputFileName: {
-                    type: "string",
-                    description: "输出文件名（可选）",
-                  }
-                },
-                required: ["filePath", "targetText", "format"],
               },
             },
             {
               name: "create_table_in_docx",
-              description: "在Word文档中创建表格",
+              description: "创建包含表格的Word文档",
               inputSchema: {
                 type: "object",
                 properties: {
@@ -443,276 +578,33 @@ app.post('/mcp', async (req, res) => {
                   },
                   tableData: {
                     type: "object",
+                    description: "表格数据",
                     properties: {
                       headers: {
                         type: "array",
+                        items: { type: "string" },
                         description: "表格标题行",
-                        items: { type: "string" }
                       },
                       rows: {
                         type: "array",
-                        description: "表格数据行",
                         items: {
                           type: "array",
-                          items: { type: "string" }
-                        }
+                          items: { type: "string" },
+                        },
+                        description: "表格数据行",
                       },
                       style: {
                         type: "object",
-                        properties: {
-                          headerBold: { type: "boolean", description: "标题行是否加粗", default: true },
-                          headerColor: { type: "string", description: "标题行背景色", default: "e5f3ff" },
-                          borderStyle: { type: "string", description: "边框样式", enum: ["single", "double", "none"], default: "single" },
-                          fontSize: { type: "number", description: "字体大小", default: 12 },
-                          alignment: { type: "string", description: "对齐方式", enum: ["left", "center", "right"], default: "left" }
-                        }
-                      }
+                        description: "表格样式设置",
+                      },
                     },
-                    required: ["headers", "rows"]
+                    required: ["headers", "rows"],
                   }
                 },
                 required: ["fileName", "title", "tableData"],
               },
-            },
-            {
-              name: "add_table_to_docx",
-              description: "向现有文档添加表格",
-              inputSchema: {
-                type: "object",
-                properties: {
-                  filePath: {
-                    type: "string",
-                    description: "Word文档文件路径（相对于documents目录）",
-                  },
-                  tableData: {
-                    type: "object",
-                    properties: {
-                      headers: {
-                        type: "array",
-                        description: "表格标题行",
-                        items: { type: "string" }
-                      },
-                      rows: {
-                        type: "array",
-                        description: "表格数据行",
-                        items: {
-                          type: "array",
-                          items: { type: "string" }
-                        }
-                      },
-                      style: {
-                        type: "object",
-                        properties: {
-                          headerBold: { type: "boolean", description: "标题行是否加粗", default: true },
-                          headerColor: { type: "string", description: "标题行背景色", default: "e5f3ff" },
-                          borderStyle: { type: "string", description: "边框样式", enum: ["single", "double", "none"], default: "single" },
-                          fontSize: { type: "number", description: "字体大小", default: 12 },
-                          alignment: { type: "string", description: "对齐方式", enum: ["left", "center", "right"], default: "left" }
-                        }
-                      }
-                    },
-                    required: ["headers", "rows"]
-                  },
-                  outputFileName: {
-                    type: "string",
-                    description: "输出文件名（可选）",
-                  }
-                },
-                required: ["filePath", "tableData"],
-              },
-            },
-            {
-              name: "create_advanced_docx",
-              description: "创建具有高级段落格式的Word文档",
-              inputSchema: {
-                type: "object",
-                properties: {
-                  fileName: {
-                    type: "string",
-                    description: "文件名（不包含扩展名）",
-                  },
-                  title: {
-                    type: "string",
-                    description: "文档标题",
-                  },
-                  content: {
-                    type: "array",
-                    description: "段落内容数组",
-                    items: {
-                      type: "object",
-                      properties: {
-                        text: { type: "string", description: "段落文本" },
-                        fontFamily: { type: "string", description: "字体", default: "宋体" },
-                        fontSize: { type: "number", description: "字号", default: 12 },
-                        bold: { type: "boolean", description: "是否加粗", default: false },
-                        italic: { type: "boolean", description: "是否斜体", default: false },
-                        underline: { type: "boolean", description: "是否下划线", default: false },
-                        color: { type: "string", description: "字体颜色(十六进制)", default: "000000" },
-                        alignment: { type: "string", description: "对齐方式", enum: ["left", "center", "right", "justify"], default: "left" },
-                        heading: { type: "number", description: "标题级别(0-6，0为普通段落)", default: 0 },
-                        lineSpacing: { type: "number", description: "行间距倍数", default: 1.0 },
-                        spaceBefore: { type: "number", description: "段前间距(磅)", default: 0 },
-                        spaceAfter: { type: "number", description: "段后间距(磅)", default: 0 },
-                        leftIndent: { type: "number", description: "左缩进(磅)", default: 0 },
-                        rightIndent: { type: "number", description: "右缩进(磅)", default: 0 },
-                        firstLineIndent: { type: "number", description: "首行缩进(磅)", default: 0 },
-                        bulletPoint: { type: "boolean", description: "是否为项目符号", default: false },
-                        numberList: { type: "boolean", description: "是否为编号列表", default: false },
-                        listLevel: { type: "number", description: "列表级别(0-8)", default: 0 }
-                      },
-                      required: ["text"]
-                    }
-                  }
-                },
-                required: ["fileName", "title", "content"],
-              },
-            },
-            {
-              name: "set_paragraph_format",
-              description: "设置现有文档中段落的高级格式",
-              inputSchema: {
-                type: "object",
-                properties: {
-                  filePath: {
-                    type: "string",
-                    description: "Word文档文件路径（相对于documents目录）",
-                  },
-                  paragraphIndex: {
-                    type: "number",
-                    description: "段落索引（从0开始）",
-                  },
-                  format: {
-                    type: "object",
-                    properties: {
-                      lineSpacing: { type: "number", description: "行间距倍数", default: 1.0 },
-                      spaceBefore: { type: "number", description: "段前间距(磅)", default: 0 },
-                      spaceAfter: { type: "number", description: "段后间距(磅)", default: 0 },
-                      leftIndent: { type: "number", description: "左缩进(磅)", default: 0 },
-                      rightIndent: { type: "number", description: "右缩进(磅)", default: 0 },
-                      firstLineIndent: { type: "number", description: "首行缩进(磅)", default: 0 },
-                      alignment: { type: "string", description: "对齐方式", enum: ["left", "center", "right", "justify"] },
-                      bulletPoint: { type: "boolean", description: "是否为项目符号" },
-                      numberList: { type: "boolean", description: "是否为编号列表" },
-                      listLevel: { type: "number", description: "列表级别(0-8)", default: 0 }
-                    }
-                  },
-                  outputFileName: {
-                    type: "string",
-                    description: "输出文件名（可选）",
-                  }
-                },
-                required: ["filePath", "paragraphIndex", "format"],
-              },
-            },
-            {
-              name: "create_document_with_page_setup",
-              description: "创建具有页面设置的Word文档",
-              inputSchema: {
-                type: "object",
-                properties: {
-                  fileName: {
-                    type: "string",
-                    description: "文件名（不包含扩展名）",
-                  },
-                  title: {
-                    type: "string",
-                    description: "文档标题",
-                  },
-                  content: {
-                    type: "array",
-                    description: "文档内容",
-                    items: {
-                      type: "object",
-                      properties: {
-                        text: { type: "string", description: "段落文本" },
-                        fontFamily: { type: "string", description: "字体", default: "宋体" },
-                        fontSize: { type: "number", description: "字号", default: 12 }
-                      },
-                      required: ["text"]
-                    }
-                  },
-                  pageSetup: {
-                    type: "object",
-                    description: "页面设置",
-                    properties: {
-                      pageSize: { 
-                        type: "string", 
-                        description: "页面大小", 
-                        enum: ["A4", "A3", "A5", "Letter", "Legal"],
-                        default: "A4" 
-                      },
-                      orientation: { 
-                        type: "string", 
-                        description: "页面方向", 
-                        enum: ["portrait", "landscape"],
-                        default: "portrait" 
-                      },
-                      marginTop: { type: "number", description: "上边距(毫米)", default: 25.4 },
-                      marginBottom: { type: "number", description: "下边距(毫米)", default: 25.4 },
-                      marginLeft: { type: "number", description: "左边距(毫米)", default: 31.8 },
-                      marginRight: { type: "number", description: "右边距(毫米)", default: 31.8 },
-                      headerText: { type: "string", description: "页眉文本" },
-                      footerText: { type: "string", description: "页脚文本" },
-                      showPageNumbers: { type: "boolean", description: "是否显示页码", default: false },
-                      pageNumberPosition: { 
-                        type: "string", 
-                        description: "页码位置", 
-                        enum: ["header-left", "header-center", "header-right", "footer-left", "footer-center", "footer-right"],
-                        default: "footer-center" 
-                      }
-                    }
-                  }
-                },
-                required: ["fileName", "title", "content"],
-              },
-            },
-            {
-              name: "set_page_setup",
-              description: "设置现有文档的页面配置",
-              inputSchema: {
-                type: "object",
-                properties: {
-                  filePath: {
-                    type: "string",
-                    description: "Word文档文件路径（相对于documents目录）",
-                  },
-                  pageSetup: {
-                    type: "object",
-                    description: "页面设置",
-                    properties: {
-                      pageSize: { 
-                        type: "string", 
-                        description: "页面大小", 
-                        enum: ["A4", "A3", "A5", "Letter", "Legal"] 
-                      },
-                      orientation: { 
-                        type: "string", 
-                        description: "页面方向", 
-                        enum: ["portrait", "landscape"] 
-                      },
-                      marginTop: { type: "number", description: "上边距(毫米)" },
-                      marginBottom: { type: "number", description: "下边距(毫米)" },
-                      marginLeft: { type: "number", description: "左边距(毫米)" },
-                      marginRight: { type: "number", description: "右边距(毫米)" },
-                      headerText: { type: "string", description: "页眉文本" },
-                      footerText: { type: "string", description: "页脚文本" },
-                      showPageNumbers: { type: "boolean", description: "是否显示页码" },
-                      pageNumberPosition: { 
-                        type: "string", 
-                        description: "页码位置", 
-                        enum: ["header-left", "header-center", "header-right", "footer-left", "footer-center", "footer-right"] 
-                      }
-                    }
-                  },
-                  outputFileName: {
-                    type: "string",
-                    description: "输出文件名（可选）",
-                  }
-                },
-                required: ["filePath", "pageSetup"],
-              },
-            },
-          ],
+            }
+          ]
         }
       };
     } else if (mcpRequest.method === 'tools/call') {
@@ -951,6 +843,12 @@ ${isRealData ? '✅ 数据来源: OpenWeatherMap API' : '💡 提示: 这是模�
               }],
             });
             
+            // 确保输出目录存在
+            const outputDir = path.join(process.cwd(), 'documents', 'output');
+            if (!fs.existsSync(outputDir)) {
+              fs.mkdirSync(outputDir, { recursive: true });
+            }
+            
             // 保存文档
             const outputPath = path.join(process.cwd(), 'documents', 'output', `${fileName}.docx`);
             const buffer = await Packer.toBuffer(doc);
@@ -1024,17 +922,20 @@ ${isRealData ? '✅ 数据来源: OpenWeatherMap API' : '💡 提示: 这是模�
               }],
             });
             
-            // 确定输出路径
-            const outputPath = outputFileName 
-              ? path.join(process.cwd(), 'documents', 'output', `${outputFileName}.docx`)
-              : fullPath;
+            // 确保输出目录存在
+            const outputDir = path.join(process.cwd(), 'documents', 'output');
+            if (!fs.existsSync(outputDir)) {
+              fs.mkdirSync(outputDir, { recursive: true });
+            }
             
+            // 保存文档
+            const outputPath = path.join(process.cwd(), 'documents', 'output', `${outputFileName}.docx`);
             const buffer = await Packer.toBuffer(doc);
             fs.writeFileSync(outputPath, buffer);
             
             content = [{
               type: "text",
-              text: `✅ 文本替换完成！\n🔍 查找: "${searchText}"\n✏️ 替换为: "${replaceText}"\n📊 替换次数: ${originalCount}\n📁 输出文件: ${outputFileName ? `documents/output/${outputFileName}.docx` : filePath}`,
+              text: `✅ 文本替换完成！\n🔍 查找: "${searchText}"\n✏️ 替换为: "${replaceText}"\n📊 替换次数: ${originalCount}\n📁 输出文件: documents/output/${outputFileName}.docx`,
             }];
           } catch (error) {
             content = [{
@@ -1058,7 +959,6 @@ ${isRealData ? '✅ 数据来源: OpenWeatherMap API' : '💡 提示: 这是模�
                     text: title,
                     bold: true,
                     size: 32,
-                    font: "微软雅黑"
                   }),
                 ],
                 heading: HeadingLevel.TITLE,
@@ -1071,107 +971,30 @@ ${isRealData ? '✅ 数据来源: OpenWeatherMap API' : '💡 提示: 这是模�
             
             // 处理格式化内容
             contentArray.forEach(item => {
-              // 设置对齐方式
-              let alignment = AlignmentType.LEFT;
-              switch(item.alignment) {
-                case 'center':
-                  alignment = AlignmentType.CENTER;
-                  break;
-                case 'right':
-                  alignment = AlignmentType.RIGHT;
-                  break;
-                case 'justify':
-                  alignment = AlignmentType.JUSTIFIED;
-                  break;
-                default:
-                  alignment = AlignmentType.LEFT;
-              }
-              
-              // 设置标题级别
-              let heading = undefined;
-              if (item.heading && item.heading > 0) {
-                const headingLevels = [
-                  HeadingLevel.HEADING_1,
-                  HeadingLevel.HEADING_2,
-                  HeadingLevel.HEADING_3,
-                  HeadingLevel.HEADING_4,
-                  HeadingLevel.HEADING_5,
-                  HeadingLevel.HEADING_6
-                ];
-                heading = headingLevels[item.heading - 1];
-              }
-              
-              // 创建文本样式
               const textRun = new TextRun({
                 text: item.text,
-                font: item.fontFamily || "宋体",
-                size: (item.fontSize || 12) * 2, // docx库使用半角大小
+                fontFamily: item.fontFamily,
+                size: item.fontSize ? item.fontSize * 2 : 24,
                 bold: item.bold || false,
                 italics: item.italic || false,
-                underline: item.underline ? {} : undefined,
-                color: item.color || "000000"
+                underline: item.underline ? { color: item.color || '000000', type: UnderlineType.SINGLE } : undefined,
+                color: item.color || '000000',
               });
               
-              // 构建段落选项
-              const paragraphOptions = {
+              const paragraph = new Paragraph({
                 children: [textRun],
-                alignment: alignment,
-                heading: heading
-              };
-              
-              // 添加行间距设置
-              if (item.lineSpacing && item.lineSpacing !== 1.0) {
-                paragraphOptions.spacing = {
-                  line: Math.round(item.lineSpacing * 240), // 转换为twips
-                  lineRule: "atLeast"
-                };
-              }
-              
-              // 添加段前段后间距
-              if (item.spaceBefore || item.spaceAfter) {
-                if (!paragraphOptions.spacing) paragraphOptions.spacing = {};
-                if (item.spaceBefore) {
-                  paragraphOptions.spacing.before = convertInchesToTwip(item.spaceBefore / 72); // 磅转为英寸再转为twips
-                }
-                if (item.spaceAfter) {
-                  paragraphOptions.spacing.after = convertInchesToTwip(item.spaceAfter / 72);
-                }
-              }
-              
-              // 添加缩进设置
-              if (item.leftIndent || item.rightIndent || item.firstLineIndent) {
-                paragraphOptions.indent = {};
-                if (item.leftIndent) {
-                  paragraphOptions.indent.left = convertInchesToTwip(item.leftIndent / 72);
-                }
-                if (item.rightIndent) {
-                  paragraphOptions.indent.right = convertInchesToTwip(item.rightIndent / 72);
-                }
-                if (item.firstLineIndent) {
-                  paragraphOptions.indent.firstLine = convertInchesToTwip(item.firstLineIndent / 72);
-                }
-              }
-              
-              // 添加项目符号或编号列表
-              if (item.bulletPoint || item.numberList) {
-                const listLevel = item.listLevel || 0;
-                
-                if (item.bulletPoint) {
-                  // 创建项目符号段落
-                  paragraphOptions.bullet = {
-                    level: listLevel
-                  };
-                } else if (item.numberList) {
-                  // 创建编号列表段落
-                  paragraphOptions.numbering = {
-                    reference: "my-numbering",
-                    level: listLevel,
-                  };
-                }
-              }
-              
-              // 创建段落
-              const paragraph = new Paragraph(paragraphOptions);
+                alignment: item.alignment === 'center' ? AlignmentType.CENTER :
+                          item.alignment === 'right' ? AlignmentType.RIGHT :
+                          item.alignment === 'justify' ? AlignmentType.JUSTIFIED :
+                          AlignmentType.LEFT,
+                heading: item.heading ? 
+                         (item.heading === 1 ? HeadingLevel.HEADING_1 :
+                          item.heading === 2 ? HeadingLevel.HEADING_2 :
+                          item.heading === 3 ? HeadingLevel.HEADING_3 :
+                          item.heading === 4 ? HeadingLevel.HEADING_4 :
+                          item.heading === 5 ? HeadingLevel.HEADING_5 :
+                          item.heading === 6 ? HeadingLevel.HEADING_6 : undefined) : undefined,
+              });
               
               paragraphs.push(paragraph);
             });
@@ -1183,6 +1006,12 @@ ${isRealData ? '✅ 数据来源: OpenWeatherMap API' : '💡 提示: 这是模�
               }],
             });
             
+            // 确保输出目录存在
+            const outputDir = path.join(process.cwd(), 'documents', 'output');
+            if (!fs.existsSync(outputDir)) {
+              fs.mkdirSync(outputDir, { recursive: true });
+            }
+            
             // 保存文档
             const outputPath = path.join(process.cwd(), 'documents', 'output', `${fileName}.docx`);
             const buffer = await Packer.toBuffer(doc);
@@ -1190,90 +1019,12 @@ ${isRealData ? '✅ 数据来源: OpenWeatherMap API' : '💡 提示: 这是模�
             
             content = [{
               type: "text",
-              text: `✅ 格式化文档创建成功！\n📁 文件路径: documents/output/${fileName}.docx\n📝 标题: ${title}\n📄 段落数量: ${contentArray.length} 个\n🎨 包含丰富格式: 字体、大小、颜色、对齐、标题等`,
+              text: `✅ 格式化Word文档创建成功！\n📁 文件路径: documents/output/${fileName}.docx\n📝 标题: ${title}\n📄 内容段落数: ${contentArray.length}`,
             }];
           } catch (error) {
             content = [{
               type: "text",
               text: `❌ 格式化文档创建失败: ${error.message}`,
-            }];
-          }
-          break;
-
-        case "set_text_format":
-          try {
-            const filePath = args.filePath;
-            const targetText = args.targetText;
-            const format = args.format;
-            const outputFileName = args.outputFileName;
-            
-            const fullPath = path.join(process.cwd(), 'documents', filePath);
-            
-            if (!fs.existsSync(fullPath)) {
-              throw new Error(`文件不存在: ${filePath}`);
-            }
-            
-            // 读取原文档内容
-            const result = await mammoth.convertToHtml(fs.readFileSync(fullPath));
-            let htmlContent = result.value;
-            
-            // 执行文本格式化
-            const originalCount = (htmlContent.match(new RegExp(targetText, 'g')) || []).length;
-            htmlContent = htmlContent.replace(new RegExp(targetText, 'g'), (match) => {
-              return `<span style="font-family: ${format.fontFamily}; font-size: ${format.fontSize}pt; font-weight: ${format.bold ? 'bold' : 'normal'}; font-style: ${format.italic ? 'italic' : 'normal'}; text-decoration: ${format.underline ? 'underline' : 'none'}; color: ${format.color};">${match}</span>`;
-            });
-            
-            // 简单转换回文档格式（这里简化处理）
-            const textContent = htmlContent.replace(/<[^>]*>/g, '').replace(/\s+/g, ' ').trim();
-            const lines = textContent.split(/[.!?]+/).filter(line => line.trim());
-            
-            const paragraphs = [
-              new Paragraph({
-                children: [
-                  new TextRun({
-                    text: "已处理的文档",
-                    bold: true,
-                    size: 28,
-                  }),
-                ],
-                heading: HeadingLevel.HEADING_1,
-              }),
-            ];
-            
-            lines.forEach(line => {
-              if (line.trim()) {
-                paragraphs.push(new Paragraph({
-                  children: [new TextRun({
-                    text: line.trim() + '.',
-                    size: 24,
-                  })],
-                }));
-              }
-            });
-            
-            const doc = new Document({
-              sections: [{
-                properties: {},
-                children: paragraphs,
-              }],
-            });
-            
-            // 确定输出路径
-            const outputPath = outputFileName 
-              ? path.join(process.cwd(), 'documents', 'output', `${outputFileName}.docx`)
-              : fullPath;
-            
-            const buffer = await Packer.toBuffer(doc);
-            fs.writeFileSync(outputPath, buffer);
-            
-            content = [{
-              type: "text",
-              text: `✅ 文本格式化完成！\n🔍 查找: "${targetText}"\n📊 格式化次数: ${originalCount}\n📁 输出文件: ${outputFileName ? `documents/output/${outputFileName}.docx` : filePath}`,
-            }];
-          } catch (error) {
-            content = [{
-              type: "text",
-              text: `❌ 文本格式化失败: ${error.message}`,
             }];
           }
           break;
@@ -1283,47 +1034,69 @@ ${isRealData ? '✅ 数据来源: OpenWeatherMap API' : '💡 提示: 这是模�
             const fileName = args.fileName;
             const title = args.title;
             const tableData = args.tableData;
-            const style = tableData.style || {};
+            
+            // 创建标题段落
+            const paragraphs = [
+              new Paragraph({
+                children: [
+                  new TextRun({
+                    text: title,
+                    bold: true,
+                    size: 32,
+                  }),
+                ],
+                heading: HeadingLevel.TITLE,
+                alignment: AlignmentType.CENTER,
+              }),
+              new Paragraph({
+                children: [new TextRun("")],
+              }),
+            ];
             
             // 创建表格行
             const tableRows = [];
             
             // 添加标题行
-            if (tableData.headers && tableData.headers.length > 0) {
-              const headerRow = new TableRow({
-                children: tableData.headers.map(header => 
-                  new TableCell({
-                    children: [new Paragraph({
-                      children: [new TextRun({
-                        text: header,
-                        bold: style.headerBold !== false,
-                        size: (style.fontSize || 12) * 2,
-                        font: "微软雅黑"
-                      })]
-                    })],
-                    shading: {
-                      fill: style.headerColor || "e5f3ff"
-                    }
-                  })
-                )
-              });
-              tableRows.push(headerRow);
-            }
+            const headerRow = new TableRow({
+              children: tableData.headers.map(header => 
+                new TableCell({
+                  children: [
+                    new Paragraph({
+                      children: [
+                        new TextRun({
+                          text: header,
+                          bold: true,
+                          size: 24,
+                        }),
+                      ],
+                      alignment: AlignmentType.CENTER,
+                    }),
+                  ],
+                  shading: {
+                    fill: "e5f3ff",
+                  },
+                })
+              ),
+            });
+            tableRows.push(headerRow);
             
             // 添加数据行
             tableData.rows.forEach(row => {
               const tableRow = new TableRow({
                 children: row.map(cell => 
                   new TableCell({
-                    children: [new Paragraph({
-                      children: [new TextRun({
-                        text: cell.toString(),
-                        size: (style.fontSize || 12) * 2,
-                        font: "微软雅黑"
-                      })]
-                    })]
+                    children: [
+                      new Paragraph({
+                        children: [
+                          new TextRun({
+                            text: cell,
+                            size: 22,
+                          }),
+                        ],
+                      }),
+                    ],
                   })
-                )
+                ),
               });
               tableRows.push(tableRow);
             });
@@ -1334,35 +1107,31 @@ ${isRealData ? '✅ 数据来源: OpenWeatherMap API' : '💡 提示: 这是模�
               width: {
                 size: 100,
                 type: WidthType.PERCENTAGE,
-              }
+              },
+              borders: {
+                top: { style: BorderStyle.SINGLE, size: 1, color: "000000" },
+                bottom: { style: BorderStyle.SINGLE, size: 1, color: "000000" },
+                left: { style: BorderStyle.SINGLE, size: 1, color: "000000" },
+                right: { style: BorderStyle.SINGLE, size: 1, color: "000000" },
+                insideHorizontal: { style: BorderStyle.SINGLE, size: 1, color: "000000" },
+                insideVertical: { style: BorderStyle.SINGLE, size: 1, color: "000000" },
+              },
             });
             
-            // 创建文档段落
-            const paragraphs = [
-              new Paragraph({
-                children: [
-                  new TextRun({
-                    text: title,
-                    bold: true,
-                    size: 32,
-                    font: "微软雅黑"
-                  }),
-                ],
-                heading: HeadingLevel.TITLE,
-                alignment: AlignmentType.CENTER,
-              }),
-              new Paragraph({
-                children: [new TextRun("")],
-              }),
-              table
-            ];
+            paragraphs.push(new Paragraph({ children: [new TextRun("")] }));
             
             const doc = new Document({
               sections: [{
                 properties: {},
-                children: paragraphs,
+                children: [...paragraphs, table],
               }],
             });
+            
+            // 确保输出目录存在
+            const outputDir = path.join(process.cwd(), 'documents', 'output');
+            if (!fs.existsSync(outputDir)) {
+              fs.mkdirSync(outputDir, { recursive: true });
+            }
             
             // 保存文档
             const outputPath = path.join(process.cwd(), 'documents', 'output', `${fileName}.docx`);
@@ -1371,692 +1140,12 @@ ${isRealData ? '✅ 数据来源: OpenWeatherMap API' : '💡 提示: 这是模�
             
             content = [{
               type: "text",
-              text: `✅ 表格文档创建成功！\n📁 文件路径: documents/output/${fileName}.docx\n📝 标题: ${title}\n📊 表格: ${tableData.headers.length} 列 × ${tableData.rows.length + 1} 行\n🎨 样式: ${JSON.stringify(style)}`,
+              text: `✅ 表格Word文档创建成功！\n📁 文件路径: documents/output/${fileName}.docx\n📝 标题: ${title}\n📊 表格大小: ${tableData.headers.length} 列 × ${tableData.rows.length + 1} 行`,
             }];
           } catch (error) {
             content = [{
               type: "text",
               text: `❌ 表格文档创建失败: ${error.message}`,
-            }];
-          }
-          break;
-
-        case "add_table_to_docx":
-          try {
-            const filePath = args.filePath;
-            const tableData = args.tableData;
-            const outputFileName = args.outputFileName;
-            const style = tableData.style || {};
-            
-            const fullPath = path.join(process.cwd(), 'documents', filePath);
-            
-            if (!fs.existsSync(fullPath)) {
-              throw new Error(`文件不存在: ${filePath}`);
-            }
-            
-            // 读取原文档内容（简化处理，这里创建新文档包含表格）
-            const result = await mammoth.convertToHtml(fs.readFileSync(fullPath));
-            const originalText = result.value.replace(/<[^>]*>/g, '').replace(/\s+/g, ' ').trim();
-            
-            // 创建表格行
-            const tableRows = [];
-            
-            // 添加标题行
-            if (tableData.headers && tableData.headers.length > 0) {
-              const headerRow = new TableRow({
-                children: tableData.headers.map(header => 
-                  new TableCell({
-                    children: [new Paragraph({
-                      children: [new TextRun({
-                        text: header,
-                        bold: style.headerBold !== false,
-                        size: (style.fontSize || 12) * 2,
-                        font: "微软雅黑"
-                      })]
-                    })],
-                    shading: {
-                      fill: style.headerColor || "e5f3ff"
-                    }
-                  })
-                )
-              });
-              tableRows.push(headerRow);
-            }
-            
-            // 添加数据行
-            tableData.rows.forEach(row => {
-              const tableRow = new TableRow({
-                children: row.map(cell => 
-                  new TableCell({
-                    children: [new Paragraph({
-                      children: [new TextRun({
-                        text: cell.toString(),
-                        size: (style.fontSize || 12) * 2,
-                        font: "微软雅黑"
-                      })]
-                    })]
-                  })
-                )
-              });
-              tableRows.push(tableRow);
-            });
-            
-            // 创建表格
-            const table = new Table({
-              rows: tableRows,
-              width: {
-                size: 100,
-                type: WidthType.PERCENTAGE,
-              }
-            });
-            
-            // 创建文档段落（包含原内容和新表格）
-            const paragraphs = [
-              new Paragraph({
-                children: [
-                  new TextRun({
-                    text: "原文档内容",
-                    bold: true,
-                    size: 28,
-                    font: "微软雅黑"
-                  }),
-                ],
-                heading: HeadingLevel.HEADING_1,
-              }),
-              new Paragraph({
-                children: [new TextRun({
-                  text: originalText,
-                  size: 24,
-                  font: "微软雅黑"
-                })]
-              }),
-              new Paragraph({
-                children: [new TextRun("")],
-              }),
-              new Paragraph({
-                children: [
-                  new TextRun({
-                    text: "新增表格",
-                    bold: true,
-                    size: 28,
-                    font: "微软雅黑"
-                  }),
-                ],
-                heading: HeadingLevel.HEADING_2,
-              }),
-              table
-            ];
-            
-            const doc = new Document({
-              sections: [{
-                properties: {},
-                children: paragraphs,
-              }],
-            });
-            
-            // 确定输出路径
-            const outputPath = outputFileName 
-              ? path.join(process.cwd(), 'documents', 'output', `${outputFileName}.docx`)
-              : fullPath;
-            
-            const buffer = await Packer.toBuffer(doc);
-            fs.writeFileSync(outputPath, buffer);
-            
-            content = [{
-              type: "text",
-              text: `✅ 表格添加成功！\n📁 输出文件: ${outputFileName ? `documents/output/${outputFileName}.docx` : filePath}\n📊 表格: ${tableData.headers.length} 列 × ${tableData.rows.length + 1} 行\n🎨 样式: ${JSON.stringify(style)}`,
-            }];
-          } catch (error) {
-            content = [{
-              type: "text",
-              text: `❌ 表格添加失败: ${error.message}`,
-            }];
-          }
-          break;
-
-        case "create_advanced_docx":
-          try {
-            const fileName = args.fileName;
-            const title = args.title;
-            const contentArray = args.content;
-            
-            // 创建文档段落
-            const paragraphs = [
-              new Paragraph({
-                children: [
-                  new TextRun({
-                    text: title,
-                    bold: true,
-                    size: 32,
-                    font: "微软雅黑"
-                  }),
-                ],
-                heading: HeadingLevel.TITLE,
-                alignment: AlignmentType.CENTER,
-              }),
-              new Paragraph({
-                children: [new TextRun("")],
-              }),
-            ];
-            
-            // 处理格式化内容
-            contentArray.forEach(item => {
-              // 设置对齐方式
-              let alignment = AlignmentType.LEFT;
-              switch(item.alignment) {
-                case 'center':
-                  alignment = AlignmentType.CENTER;
-                  break;
-                case 'right':
-                  alignment = AlignmentType.RIGHT;
-                  break;
-                case 'justify':
-                  alignment = AlignmentType.JUSTIFIED;
-                  break;
-                default:
-                  alignment = AlignmentType.LEFT;
-              }
-              
-              // 设置标题级别
-              let heading = undefined;
-              if (item.heading && item.heading > 0) {
-                const headingLevels = [
-                  HeadingLevel.HEADING_1,
-                  HeadingLevel.HEADING_2,
-                  HeadingLevel.HEADING_3,
-                  HeadingLevel.HEADING_4,
-                  HeadingLevel.HEADING_5,
-                  HeadingLevel.HEADING_6
-                ];
-                heading = headingLevels[item.heading - 1];
-              }
-              
-              // 创建文本样式
-              const textRun = new TextRun({
-                text: item.text,
-                font: item.fontFamily || "宋体",
-                size: (item.fontSize || 12) * 2, // docx库使用半角大小
-                bold: item.bold || false,
-                italics: item.italic || false,
-                underline: item.underline ? {} : undefined,
-                color: item.color || "000000"
-              });
-              
-              // 构建段落选项
-              const paragraphOptions = {
-                children: [textRun],
-                alignment: alignment,
-                heading: heading
-              };
-              
-              // 添加行间距设置
-              if (item.lineSpacing && item.lineSpacing !== 1.0) {
-                paragraphOptions.spacing = {
-                  line: Math.round(item.lineSpacing * 240), // 转换为twips
-                  lineRule: "atLeast"
-                };
-              }
-              
-              // 添加段前段后间距
-              if (item.spaceBefore || item.spaceAfter) {
-                if (!paragraphOptions.spacing) paragraphOptions.spacing = {};
-                if (item.spaceBefore) {
-                  paragraphOptions.spacing.before = convertInchesToTwip(item.spaceBefore / 72); // 磅转为英寸再转为twips
-                }
-                if (item.spaceAfter) {
-                  paragraphOptions.spacing.after = convertInchesToTwip(item.spaceAfter / 72);
-                }
-              }
-              
-              // 添加缩进设置
-              if (item.leftIndent || item.rightIndent || item.firstLineIndent) {
-                paragraphOptions.indent = {};
-                if (item.leftIndent) {
-                  paragraphOptions.indent.left = convertInchesToTwip(item.leftIndent / 72);
-                }
-                if (item.rightIndent) {
-                  paragraphOptions.indent.right = convertInchesToTwip(item.rightIndent / 72);
-                }
-                if (item.firstLineIndent) {
-                  paragraphOptions.indent.firstLine = convertInchesToTwip(item.firstLineIndent / 72);
-                }
-              }
-              
-              // 添加项目符号或编号列表
-              if (item.bulletPoint || item.numberList) {
-                const listLevel = item.listLevel || 0;
-                
-                if (item.bulletPoint) {
-                  // 创建项目符号段落
-                  paragraphOptions.bullet = {
-                    level: listLevel
-                  };
-                } else if (item.numberList) {
-                  // 创建编号列表段落
-                  paragraphOptions.numbering = {
-                    reference: "my-numbering",
-                    level: listLevel,
-                  };
-                }
-              }
-              
-              // 创建段落
-              const paragraph = new Paragraph(paragraphOptions);
-              
-              paragraphs.push(paragraph);
-            });
-            
-            const doc = new Document({
-              sections: [{
-                properties: {},
-                children: paragraphs,
-              }],
-            });
-            
-            // 保存文档
-            const outputPath = path.join(process.cwd(), 'documents', 'output', `${fileName}.docx`);
-            const buffer = await Packer.toBuffer(doc);
-            fs.writeFileSync(outputPath, buffer);
-            
-            content = [{
-              type: "text",
-              text: `✅ 格式化文档创建成功！\n📁 文件路径: documents/output/${fileName}.docx\n📝 标题: ${title}\n📄 段落数量: ${contentArray.length} 个\n🎨 包含丰富格式: 字体、大小、颜色、对齐、标题等`,
-            }];
-          } catch (error) {
-            content = [{
-              type: "text",
-              text: `❌ 格式化文档创建失败: ${error.message}`,
-            }];
-          }
-          break;
-
-        case "set_paragraph_format":
-          try {
-            const filePath = args.filePath;
-            const paragraphIndex = args.paragraphIndex;
-            const format = args.format;
-            const outputFileName = args.outputFileName;
-            
-            const fullPath = path.join(process.cwd(), 'documents', filePath);
-            
-            if (!fs.existsSync(fullPath)) {
-              throw new Error(`文件不存在: ${filePath}`);
-            }
-            
-            // 读取原文档内容
-            const result = await mammoth.convertToHtml(fs.readFileSync(fullPath));
-            let htmlContent = result.value;
-            
-            // 执行段落格式化
-            const originalCount = (htmlContent.match(new RegExp(`<p[^>]*class="paragraph-${paragraphIndex}"`, 'g')) || []).length;
-            htmlContent = htmlContent.replace(new RegExp(`<p[^>]*class="paragraph-${paragraphIndex}"`, 'g'), (match) => {
-              return `<p style="line-height: ${format.lineSpacing}; margin-top: ${format.spaceBefore}pt; margin-bottom: ${format.spaceAfter}pt; text-align: ${format.alignment};">${match}</p>`;
-            });
-            
-            // 简单转换回文档格式（这里简化处理）
-            const textContent = htmlContent.replace(/<[^>]*>/g, '').replace(/\s+/g, ' ').trim();
-            const lines = textContent.split(/[.!?]+/).filter(line => line.trim());
-            
-            const paragraphs = [
-              new Paragraph({
-                children: [
-                  new TextRun({
-                    text: "已处理的文档",
-                    bold: true,
-                    size: 28,
-                  }),
-                ],
-                heading: HeadingLevel.HEADING_1,
-              }),
-            ];
-            
-            lines.forEach(line => {
-              if (line.trim()) {
-                paragraphs.push(new Paragraph({
-                  children: [new TextRun({
-                    text: line.trim() + '.',
-                    size: 24,
-                  })],
-                }));
-              }
-            });
-            
-            const doc = new Document({
-              sections: [{
-                properties: {},
-                children: paragraphs,
-              }],
-            });
-            
-            // 确定输出路径
-            const outputPath = outputFileName 
-              ? path.join(process.cwd(), 'documents', 'output', `${outputFileName}.docx`)
-              : fullPath;
-            
-            const buffer = await Packer.toBuffer(doc);
-            fs.writeFileSync(outputPath, buffer);
-            
-            content = [{
-              type: "text",
-              text: `✅ 段落格式化完成！\n🔍 查找: "<p class="paragraph-${paragraphIndex}">...</p>"\n📊 格式化次数: ${originalCount}\n📁 输出文件: ${outputFileName ? `documents/output/${outputFileName}.docx` : filePath}`,
-            }];
-          } catch (error) {
-            content = [{
-              type: "text",
-              text: `❌ 段落格式化失败: ${error.message}`,
-            }];
-          }
-          break;
-
-        case "create_document_with_page_setup":
-          try {
-            const fileName = args.fileName;
-            const title = args.title;
-            const contentArray = args.content;
-            const pageSetup = args.pageSetup || {};
-            
-            // 创建文档段落
-            const paragraphs = [
-              new Paragraph({
-                children: [
-                  new TextRun({
-                    text: title,
-                    bold: true,
-                    size: 32,
-                    font: "微软雅黑"
-                  }),
-                ],
-                heading: HeadingLevel.TITLE,
-                alignment: AlignmentType.CENTER,
-              }),
-              new Paragraph({
-                children: [new TextRun("")],
-              }),
-            ];
-            
-            // 处理格式化内容
-            contentArray.forEach(item => {
-              // 创建文本样式
-              const textRun = new TextRun({
-                text: item.text,
-                font: item.fontFamily || "宋体",
-                size: (item.fontSize || 12) * 2, // docx库使用半角大小
-                bold: item.bold || false,
-                italics: item.italic || false,
-                underline: item.underline ? {} : undefined,
-                color: item.color || "000000"
-              });
-              
-              // 创建段落
-              const paragraph = new Paragraph({
-                children: [textRun],
-                alignment: AlignmentType.LEFT,
-              });
-              
-              paragraphs.push(paragraph);
-            });
-            
-            // 构建页面设置对象
-            const docPageSetup = {};
-            
-            if (pageSetup.pageSize) {
-              // 设置页面大小
-              const pageSizes = {
-                'A4': { width: convertMillimetersToTwip(210), height: convertMillimetersToTwip(297) },
-                'A3': { width: convertMillimetersToTwip(297), height: convertMillimetersToTwip(420) },
-                'A5': { width: convertMillimetersToTwip(148), height: convertMillimetersToTwip(210) },
-                'Letter': { width: convertInchesToTwip(8.5), height: convertInchesToTwip(11) },
-                'Legal': { width: convertInchesToTwip(8.5), height: convertInchesToTwip(14) }
-              };
-              
-              const size = pageSizes[pageSetup.pageSize];
-              if (size) {
-                docPageSetup.size = {
-                  width: size.width,
-                  height: size.height,
-                };
-              }
-            }
-            
-            if (pageSetup.orientation) {
-              docPageSetup.orientation = pageSetup.orientation === 'landscape' 
-                ? PageOrientation.LANDSCAPE 
-                : PageOrientation.PORTRAIT;
-            }
-            
-            if (pageSetup.marginTop || pageSetup.marginBottom || pageSetup.marginLeft || pageSetup.marginRight) {
-              docPageSetup.margin = {
-                top: pageSetup.marginTop ? convertMillimetersToTwip(pageSetup.marginTop) : convertMillimetersToTwip(25.4),
-                bottom: pageSetup.marginBottom ? convertMillimetersToTwip(pageSetup.marginBottom) : convertMillimetersToTwip(25.4),
-                left: pageSetup.marginLeft ? convertMillimetersToTwip(pageSetup.marginLeft) : convertMillimetersToTwip(31.8),
-                right: pageSetup.marginRight ? convertMillimetersToTwip(pageSetup.marginRight) : convertMillimetersToTwip(31.8),
-              };
-            }
-            
-            // 创建页眉页脚
-            const headers = [];
-            const footers = [];
-            
-            if (pageSetup.headerText) {
-              headers.push(new Header({
-                children: [new Paragraph({
-                  children: [new TextRun({
-                    text: pageSetup.headerText,
-                    font: "微软雅黑",
-                    size: 20
-                  })],
-                  alignment: AlignmentType.CENTER
-                })]
-              }));
-            }
-            
-            if (pageSetup.footerText || pageSetup.showPageNumbers) {
-              const footerContent = [];
-              
-              if (pageSetup.footerText) {
-                footerContent.push(new TextRun({
-                  text: pageSetup.footerText,
-                  font: "微软雅黑",
-                  size: 20
-                }));
-              }
-              
-              if (pageSetup.showPageNumbers) {
-                if (footerContent.length > 0) {
-                  footerContent.push(new TextRun(" - 第 "));
-                } else {
-                  footerContent.push(new TextRun("第 "));
-                }
-                footerContent.push(PageNumber.CURRENT);
-                footerContent.push(new TextRun(" 页"));
-              }
-              
-              footers.push(new Footer({
-                children: [new Paragraph({
-                  children: footerContent,
-                  alignment: AlignmentType.CENTER
-                })]
-              }));
-            }
-            
-            const doc = new Document({
-              sections: [{
-                properties: docPageSetup,
-                headers: headers.length > 0 ? { default: headers[0] } : undefined,
-                footers: footers.length > 0 ? { default: footers[0] } : undefined,
-                children: paragraphs,
-              }],
-            });
-            
-            // 保存文档
-            const outputPath = path.join(process.cwd(), 'documents', 'output', `${fileName}.docx`);
-            const buffer = await Packer.toBuffer(doc);
-            fs.writeFileSync(outputPath, buffer);
-            
-            content = [{
-              type: "text",
-              text: `✅ 具有页面设置的文档创建成功！\n📁 文件路径: documents/output/${fileName}.docx\n📝 标题: ${title}\n📄 段落数量: ${contentArray.length} 个\n📄 页面大小: ${pageSetup.pageSize || 'A4'}\n🔄 页面方向: ${pageSetup.orientation || 'portrait'}\n📏 边距设置: 上${pageSetup.marginTop || 25.4}mm 下${pageSetup.marginBottom || 25.4}mm 左${pageSetup.marginLeft || 31.8}mm 右${pageSetup.marginRight || 31.8}mm\n📑 页眉: ${pageSetup.headerText || '无'}\n📄 页脚: ${pageSetup.footerText || '无'}\n🔢 页码: ${pageSetup.showPageNumbers ? '是' : '否'}`,
-            }];
-          } catch (error) {
-            content = [{
-              type: "text",
-              text: `❌ 具有页面设置的文档创建失败: ${error.message}`,
-            }];
-          }
-          break;
-
-        case "set_page_setup":
-          try {
-            const filePath = args.filePath;
-            const pageSetup = args.pageSetup;
-            const outputFileName = args.outputFileName;
-            
-            const fullPath = path.join(process.cwd(), 'documents', filePath);
-            
-            if (!fs.existsSync(fullPath)) {
-              throw new Error(`文件不存在: ${filePath}`);
-            }
-            
-            // 读取原文档内容
-            const result = await mammoth.convertToHtml(fs.readFileSync(fullPath));
-            let htmlContent = result.value;
-            
-            // 简单转换回文档格式
-            const textContent = htmlContent.replace(/<[^>]*>/g, '').replace(/\s+/g, ' ').trim();
-            const lines = textContent.split(/[.!?]+/).filter(line => line.trim());
-            
-            const paragraphs = [
-              new Paragraph({
-                children: [
-                  new TextRun({
-                    text: "已应用页面设置的文档",
-                    bold: true,
-                    size: 28,
-                  }),
-                ],
-                heading: HeadingLevel.HEADING_1,
-              }),
-            ];
-            
-            lines.forEach(line => {
-              if (line.trim()) {
-                paragraphs.push(new Paragraph({
-                  children: [new TextRun({
-                    text: line.trim() + '.',
-                    size: 24,
-                  })],
-                }));
-              }
-            });
-            
-            // 构建页面设置对象
-            const docPageSetup = {};
-            
-            if (pageSetup.pageSize) {
-              // 设置页面大小
-              const pageSizes = {
-                'A4': { width: convertMillimetersToTwip(210), height: convertMillimetersToTwip(297) },
-                'A3': { width: convertMillimetersToTwip(297), height: convertMillimetersToTwip(420) },
-                'A5': { width: convertMillimetersToTwip(148), height: convertMillimetersToTwip(210) },
-                'Letter': { width: convertInchesToTwip(8.5), height: convertInchesToTwip(11) },
-                'Legal': { width: convertInchesToTwip(8.5), height: convertInchesToTwip(14) }
-              };
-              
-              const size = pageSizes[pageSetup.pageSize];
-              if (size) {
-                docPageSetup.size = {
-                  width: size.width,
-                  height: size.height,
-                };
-              }
-            }
-            
-            if (pageSetup.orientation) {
-              docPageSetup.orientation = pageSetup.orientation === 'landscape' 
-                ? PageOrientation.LANDSCAPE 
-                : PageOrientation.PORTRAIT;
-            }
-            
-            if (pageSetup.marginTop || pageSetup.marginBottom || pageSetup.marginLeft || pageSetup.marginRight) {
-              docPageSetup.margin = {
-                top: pageSetup.marginTop ? convertMillimetersToTwip(pageSetup.marginTop) : convertMillimetersToTwip(25.4),
-                bottom: pageSetup.marginBottom ? convertMillimetersToTwip(pageSetup.marginBottom) : convertMillimetersToTwip(25.4),
-                left: pageSetup.marginLeft ? convertMillimetersToTwip(pageSetup.marginLeft) : convertMillimetersToTwip(31.8),
-                right: pageSetup.marginRight ? convertMillimetersToTwip(pageSetup.marginRight) : convertMillimetersToTwip(31.8),
-              };
-            }
-            
-            // 创建页眉页脚
-            const headers = [];
-            const footers = [];
-            
-            if (pageSetup.headerText) {
-              headers.push(new Header({
-                children: [new Paragraph({
-                  children: [new TextRun({
-                    text: pageSetup.headerText,
-                    font: "微软雅黑",
-                    size: 20
-                  })],
-                  alignment: AlignmentType.CENTER
-                })]
-              }));
-            }
-            
-            if (pageSetup.footerText || pageSetup.showPageNumbers) {
-              const footerContent = [];
-              
-              if (pageSetup.footerText) {
-                footerContent.push(new TextRun({
-                  text: pageSetup.footerText,
-                  font: "微软雅黑",
-                  size: 20
-                }));
-              }
-              
-              if (pageSetup.showPageNumbers) {
-                if (footerContent.length > 0) {
-                  footerContent.push(new TextRun(" - 第 "));
-                } else {
-                  footerContent.push(new TextRun("第 "));
-                }
-                footerContent.push(PageNumber.CURRENT);
-                footerContent.push(new TextRun(" 页"));
-              }
-              
-              footers.push(new Footer({
-                children: [new Paragraph({
-                  children: footerContent,
-                  alignment: AlignmentType.CENTER
-                })]
-              }));
-            }
-            
-            const doc = new Document({
-              sections: [{
-                properties: docPageSetup,
-                headers: headers.length > 0 ? { default: headers[0] } : undefined,
-                footers: footers.length > 0 ? { default: footers[0] } : undefined,
-                children: paragraphs,
-              }],
-            });
-            
-            // 确定输出路径
-            const outputPath = outputFileName 
-              ? path.join(process.cwd(), 'documents', 'output', `${outputFileName}.docx`)
-              : fullPath;
-            
-            const buffer = await Packer.toBuffer(doc);
-            fs.writeFileSync(outputPath, buffer);
-            
-            content = [{
-              type: "text",
-              text: `✅ 页面设置应用成功！\n📄 页面大小: ${pageSetup.pageSize || 'A4'}\n🔄 页面方向: ${pageSetup.orientation || 'portrait'}\n📏 边距设置: 上${pageSetup.marginTop || 25.4}mm 下${pageSetup.marginBottom || 25.4}mm 左${pageSetup.marginLeft || 31.8}mm 右${pageSetup.marginRight || 31.8}mm\n📑 页眉: ${pageSetup.headerText || '无'}\n📄 页脚: ${pageSetup.footerText || '无'}\n🔢 页码: ${pageSetup.showPageNumbers ? '是' : '否'}\n📁 输出文件: ${outputFileName ? `documents/output/${outputFileName}.docx` : filePath}`,
-            }];
-          } catch (error) {
-            content = [{
-              type: "text",
-              text: `❌ 页面设置失败: ${error.message}`,
             }];
           }
           break;
@@ -2120,26 +1209,240 @@ app.get('/health', (req, res) => {
   });
 });
 
-// 根路径
-app.get('/', (req, res) => {
+// API Key管理路由
+app.get('/api/key', (req, res) => {
+  // 检查API Key是否过期
+  if (Date.now() > apiKeyExpiry) {
+    currentApiKey = generateApiKey();
+    apiKeyExpiry = Date.now() + (24 * 60 * 60 * 1000);
+    console.log('🔄 API Key 已更新:', currentApiKey);
+  }
+  
   res.json({
-    name: 'MCP SSE服务器',
-    version: '1.0.0',
-    description: '使用HTTP SSE连接的MCP服务器',
-    endpoints: {
-      sse: '/sse',
-      mcp: '/mcp',
-      health: '/health'
-    }
+    apiKey: currentApiKey,
+    expiry: new Date(apiKeyExpiry).toISOString(),
+    timeRemaining: Math.max(0, apiKeyExpiry - Date.now())
   });
 });
 
+// 重新生成API Key
+app.post('/api/key/regenerate', (req, res) => {
+  currentApiKey = generateApiKey();
+  apiKeyExpiry = Date.now() + (24 * 60 * 60 * 1000);
+  
+  console.log('🔄 API Key 已重新生成:', currentApiKey);
+  
+  res.json({
+    apiKey: currentApiKey,
+    expiry: new Date(apiKeyExpiry).toISOString(),
+    message: 'API Key已重新生成'
+  });
+});
+
+// AI对话路由（简化版，仅用于内部测试）
+app.post('/api/chat', async (req, res) => {
+  try {
+    const { message, history = [] } = req.body;
+    
+    if (!message) {
+      return res.status(400).json({ error: '消息不能为空' });
+    }
+    
+    // 简单的消息处理，主要用于测试MCP工具
+    const response = await processSimpleMessage(message, history);
+    
+    res.json({
+      response: response.text,
+      toolCalls: response.toolCalls || [],
+      timestamp: new Date().toISOString()
+    });
+    
+  } catch (error) {
+    console.error('消息处理错误:', error);
+    res.status(500).json({ error: error.message || '处理消息时发生错误' });
+  }
+});
+
+// 简单的消息处理（用于内部测试）
+async function processSimpleMessage(message, history) {
+  const lowerMessage = message.toLowerCase();
+  let response = { text: '', toolCalls: [] };
+  
+  // 创建Word文档
+  if (lowerMessage.includes('创建文档') || lowerMessage.includes('生成文档') || lowerMessage.includes('写文档')) {
+    const titleMatch = message.match(/(?:标题|题目|名称)[:：]?\s*(.+?)(?:\s|$|，|。)/);
+    const contentMatch = message.match(/(?:内容|正文)[:：]?\s*(.+)/);
+    
+    const title = titleMatch ? titleMatch[1] : '文档标题';
+    const content = contentMatch ? contentMatch[1] : message;
+    const fileName = `文档_${Date.now()}`;
+    
+    try {
+      const toolResult = await callInternalTool('create_docx', {
+        fileName,
+        title,
+        content
+      });
+      response.toolCalls.push({
+        tool: 'create_docx',
+        arguments: { fileName, title, content },
+        result: toolResult
+      });
+      response.text = `已为您创建文档：${toolResult}`;
+    } catch (error) {
+      response.text = '创建文档时出现错误。';
+    }
+  }
+  
+  // 读取Word文档
+  else if (lowerMessage.includes('读取文档') || lowerMessage.includes('打开文档') || lowerMessage.includes('查看文档')) {
+    const fileMatch = message.match(/(?:文件|文档)[:：]?\s*(.+?\.docx)/i);
+    if (fileMatch) {
+      const filePath = fileMatch[1];
+      try {
+        const toolResult = await callInternalTool('read_docx', {
+          filePath,
+          format: 'text'
+        });
+        response.toolCalls.push({
+          tool: 'read_docx',
+          arguments: { filePath, format: 'text' },
+          result: toolResult
+        });
+        response.text = `文档读取结果：${toolResult}`;
+      } catch (error) {
+        response.text = `读取文档"${filePath}"时出现错误。`;
+      }
+    } else {
+      response.text = '请指定要读取的文档文件名，例如："读取文档 test.docx"';
+    }
+  }
+  
+  // 替换文档文本
+  else if (lowerMessage.includes('替换文本') || lowerMessage.includes('修改文档')) {
+    const fileMatch = message.match(/(?:文件|文档)[:：]?\s*(.+?\.docx)/i);
+    const searchMatch = message.match(/(?:查找|替换|原文)[:：]?\s*"([^"]+)"/);
+    const replaceMatch = message.match(/(?:替换为|新文)[:：]?\s*"([^"]+)"/);
+    
+    if (fileMatch && searchMatch && replaceMatch) {
+      const filePath = fileMatch[1];
+      const searchText = searchMatch[1];
+      const replaceText = replaceMatch[1];
+      const outputFileName = `修改后_${Date.now()}`;
+      
+      try {
+        const toolResult = await callInternalTool('replace_text_in_docx', {
+          filePath,
+          searchText,
+          replaceText,
+          outputFileName
+        });
+        response.toolCalls.push({
+          tool: 'replace_text_in_docx',
+          arguments: { filePath, searchText, replaceText, outputFileName },
+          result: toolResult
+        });
+        response.text = `文本替换结果：${toolResult}`;
+      } catch (error) {
+        response.text = '替换文本时出现错误。';
+      }
+    } else {
+      response.text = '请按格式指定：替换文档 test.docx 查找"旧文本" 替换为"新文本"';
+    }
+  }
+  
+  // 创建格式化文档
+  else if (lowerMessage.includes('格式化文档') || lowerMessage.includes('带格式文档')) {
+    const title = '格式化文档示例';
+    const fileName = `格式化文档_${Date.now()}`;
+    const content = [
+      { text: '一级标题', heading: 1, bold: true },
+      { text: '这是普通段落文本。', fontSize: 12 },
+      { text: '二级标题', heading: 2, bold: true },
+      { text: '这是加粗文本。', bold: true },
+      { text: '这是斜体文本。', italic: true },
+      { text: '这是下划线文本。', underline: true }
+    ];
+    
+    try {
+      const toolResult = await callInternalTool('create_formatted_docx', {
+        fileName,
+        title,
+        content
+      });
+      response.toolCalls.push({
+        tool: 'create_formatted_docx',
+        arguments: { fileName, title, content },
+        result: toolResult
+      });
+      response.text = `已为您创建格式化文档：${toolResult}`;
+    } catch (error) {
+      response.text = '创建格式化文档时出现错误。';
+    }
+  }
+  
+  // 创建表格文档
+  else if (lowerMessage.includes('创建表格') || lowerMessage.includes('生成表格') || lowerMessage.includes('表格文档')) {
+    const title = '表格文档示例';
+    const fileName = `表格文档_${Date.now()}`;
+    const tableData = {
+      headers: ['姓名', '年龄', '职位'],
+      rows: [
+        ['张三', '25', '工程师'],
+        ['李四', '30', '设计师'],
+        ['王五', '28', '产品经理']
+      ]
+    };
+    
+    try {
+      const toolResult = await callInternalTool('create_table_in_docx', {
+        fileName,
+        title,
+        tableData
+      });
+      response.toolCalls.push({
+        tool: 'create_table_in_docx',
+        arguments: { fileName, title, tableData },
+        result: toolResult
+      });
+      response.text = `已为您创建表格文档：${toolResult}`;
+    } catch (error) {
+      response.text = '创建表格文档时出现错误。';
+    }
+  }
+  
+  // 默认回复
+  else {
+    response.text = `您好！这是专业的Word文档处理MCP工具服务器。我可以帮您：
+    
+📄 创建文档 - 说"创建文档，标题：会议记录，内容：..."
+👀 读取文档 - 说"读取文档 example.docx"
+✏️ 替换文本 - 说"替换文档 test.docx 查找"旧文本" 替换为"新文本""
+🎨 格式化文档 - 说"创建格式化文档"
+📊 表格文档 - 说"创建表格文档"
+
+专为Cursor等IDE提供Word文档处理的MCP工具调用服务。`;
+  }
+  
+  return response;
+}
+
 // 启动服务器
-app.listen(port, () => {
-  console.log(`MCP SSE服务器运行在端口 ${port}`);
-  console.log(`访问 http://localhost:${port} 查看服务信息`);
-  console.log(`SSE端点: http://localhost:${port}/sse`);
-  console.log(`MCP端点: http://localhost:${port}/mcp`);
+app.listen(PORT, () => {
+  console.log(`MCP SSE服务器运行在端口 ${PORT}`);
+  console.log(`🔑 API Key: ${currentApiKey}`);
+  console.log(`🌐 启动页面: http://localhost:${PORT}/start`);
+  console.log(`💬 对话页面: http://localhost:${PORT}`);
+  console.log(`📡 SSE端点: http://localhost:${PORT}/sse`);
+  console.log(`🔧 MCP端点: http://localhost:${PORT}/mcp`);
+  
+  // 自动打开浏览器到启动页面
+  const open = import('open');
+  open.then(({ default: openBrowser }) => {
+    openBrowser(`http://localhost:${PORT}/start`);
+  }).catch(() => {
+    console.log('无法自动打开浏览器，请手动访问 http://localhost:' + PORT + '/start');
+  });
 });
 
 // 优雅关闭
@@ -2152,3 +1455,159 @@ process.on('SIGINT', () => {
   console.log('收到SIGINT信号，正在关闭服务器...');
   process.exit(0);
 }); 
+
+// 处理工具调用的统一函数
+async function handleToolCall(request) {
+  switch (request.params.name) {
+    case "create_docx":
+      try {
+        const { createDocument } = await import('./docxHandler.js');
+        const result = await createDocument(
+          request.params.arguments.fileName,
+          request.params.arguments.title,
+          request.params.arguments.content
+        );
+        return {
+          content: [
+            {
+              type: "text",
+              text: result,
+            },
+          ],
+        };
+      } catch (error) {
+        return {
+          content: [
+            {
+              type: "text",
+              text: `创建文档失败: ${error.message}`,
+            },
+          ],
+        };
+      }
+
+    case "read_docx":
+      try {
+        const { readDocument } = await import('./docxHandler.js');
+        const result = await readDocument(
+          request.params.arguments.filePath,
+          request.params.arguments.format || 'text'
+        );
+        return {
+          content: [
+            {
+              type: "text",
+              text: result,
+            },
+          ],
+        };
+      } catch (error) {
+        return {
+          content: [
+            {
+              type: "text",
+              text: `读取文档失败: ${error.message}`,
+            },
+          ],
+        };
+      }
+
+    case "replace_text_in_docx":
+      try {
+        const { replaceTextInDocument } = await import('./docxHandler.js');
+        const result = await replaceTextInDocument(
+          request.params.arguments.filePath,
+          request.params.arguments.searchText,
+          request.params.arguments.replaceText,
+          request.params.arguments.outputFileName
+        );
+        return {
+          content: [
+            {
+              type: "text",
+              text: result,
+            },
+          ],
+        };
+      } catch (error) {
+        return {
+          content: [
+            {
+              type: "text",
+              text: `替换文本失败: ${error.message}`,
+            },
+          ],
+        };
+      }
+
+    case "create_formatted_docx":
+      try {
+        const { createFormattedDocument } = await import('./docxHandler.js');
+        const result = await createFormattedDocument(
+          request.params.arguments.fileName,
+          request.params.arguments.title,
+          request.params.arguments.content
+        );
+        return {
+          content: [
+            {
+              type: "text",
+              text: result,
+            },
+          ],
+        };
+      } catch (error) {
+        return {
+          content: [
+            {
+              type: "text",
+              text: `创建格式化文档失败: ${error.message}`,
+            },
+          ],
+        };
+      }
+
+    case "create_table_in_docx":
+      try {
+        const { createTableDocument } = await import('./docxHandler.js');
+        const result = await createTableDocument(
+          request.params.arguments.fileName,
+          request.params.arguments.title,
+          request.params.arguments.tableData
+        );
+        return {
+          content: [
+            {
+              type: "text",
+              text: result,
+            },
+          ],
+        };
+      } catch (error) {
+        return {
+          content: [
+            {
+              type: "text",
+              text: `创建表格文档失败: ${error.message}`,
+            },
+          ],
+        };
+      }
+
+    default:
+      throw new Error(`未知工具: ${request.params.name}`);
+  }
+}
+
+// 内部工具调用函数
+async function callInternalTool(toolName, args) {
+  const request = {
+    params: {
+      name: toolName,
+      arguments: args
+    }
+  };
+  
+  const result = await handleToolCall(request);
+  return result.content[0].text;
+} 
