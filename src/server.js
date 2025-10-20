@@ -449,8 +449,35 @@ app.post('/mcp', async (req, res) => {
     console.log('收到MCP请求:', JSON.stringify(mcpRequest, null, 2));
 
     let response;
-    
-    if (mcpRequest.method === 'tools/list') {
+    if (mcpRequest.method === 'initialize') 
+    {
+      response = {
+          "jsonrpc": "2.0",
+          "id": mcpRequest.id,
+          "result": {
+            "protocolVersion": "2024-11-05",
+            "capabilities": {
+              /* 各项服务端支持的能力，如 logging, prompts, resources, tools 等 */
+              "logging": { },
+              "prompts": {
+                "listChanged": true
+              },
+              "resources": {
+                "subscribe": true,
+                "listChanged": true
+              },
+              "tools": {
+                "listChanged": true
+              }
+            },
+            "serverInfo": {
+              "name": "WordMCPServer",
+              "version": "1.0.0"
+            }
+          }
+       }
+    }else if (mcpRequest.method === 'notifications/initialized') {
+    }else if (mcpRequest.method === 'tools/list') {
       // 直接返回工具列表
       response = {
         jsonrpc: '2.0',
